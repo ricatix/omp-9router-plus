@@ -19,6 +19,7 @@ export interface DiscoveryCapabilities {
 
 export interface DiscoveryLiveMetadata {
   readonly name?: string;
+  readonly owned_by?: "combo";
   readonly capabilities?: DiscoveryCapabilities;
   readonly context_length?: number;
   readonly max_completion_tokens?: number;
@@ -185,6 +186,7 @@ function liveMetadata(input: object): DiscoveryLiveMetadata {
   const live: Mutable<DiscoveryLiveMetadata> = {};
   const name = ownValue(input, "name");
   if (isText(name)) live.name = name;
+  if (ownValue(input, "owned_by") === "combo") live.owned_by = "combo";
   if (isRecord(capabilitiesInput)) {
     const parsed: Mutable<DiscoveryCapabilities> = {};
     for (const key of ["reasoning", "tools", "vision", "pdf"] as const) {

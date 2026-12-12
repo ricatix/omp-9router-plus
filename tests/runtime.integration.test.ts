@@ -700,6 +700,27 @@ if (process.env[CHILD_ENV] !== "1") {
 
   if (scenario === "startup-and-wire" || scenario === "all") {
     describe("runtime startup and wire", () => {
+      test("native registry displays the extended route label without changing the request model", async () => {
+        const id = "cx/gpt-5.6-sol[1m]";
+        const server = startFakeRouter({ roster: [{ id, name: "Live Sol" }] });
+        ownedServers.push(server);
+        const context = await createContext("extended-route", server);
+        await writeModels(context, CONFIGURED_KEY);
+        const result = await runSession(context, {
+          modelPattern: `9router/${id}`,
+          prompt: "say OK",
+        });
+        expect(result.selection).toMatchObject({
+          id,
+          name: "Live Sol [1m] (OpenAI Codex)",
+          contextWindow: 32_768,
+          maxTokens: 4_096,
+        });
+        expect(result.roster.find((model) => model.id === id)?.name).toBe(
+          "Live Sol [1m] (OpenAI Codex)",
+        );
+        expect(requireCall(server.calls, "completion").body?.model).toBe(id);
+      });
       test("dist extension discovers live IDs, selects cx/test-model before the first prompt, and sends the native wire", async () => {
         const server = startFakeRouter({ roster: ROSTER_A });
         ownedServers.push(server);

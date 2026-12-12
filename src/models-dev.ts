@@ -76,7 +76,10 @@ export interface ModelsDevClientOptions {
 export interface ModelsDevClient {
   lookupCanonical(provider: string, modelRef: string): Promise<ModelsDevLookup>;
   lookupExact(modelRef: string): Promise<ModelsDevModel | null>;
-  lookupUniqueLeaf(modelRef: string): Promise<ModelsDevModel | null>;
+  lookupUniqueLeaf(
+    modelRef: string,
+    fallbackRef?: string,
+  ): Promise<ModelsDevModel | null>;
 }
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -347,15 +350,26 @@ export function createModelsDevClient(
     async lookupExact(modelRef) {
       return ownModel(await models(), modelRef);
     },
-    async lookupUniqueLeaf(modelRef) {
+    async lookupUniqueLeaf(modelRef, fallbackRef) {
       const catalog = await models();
-      const leaf = modelRef.slice(modelRef.lastIndexOf("/") + 1);
-      const matches = Object.keys(catalog).filter(
-        (key) => key.slice(key.lastIndexOf("/") + 1) === leaf,
-      );
-      if (matches.length !== 1) return null;
-      const only = matches[0];
-      return only === undefined ? null : ownModel(catalog, only);
+      const keys = Object.keys(catalog);
+      const find = (leaf: string) => {
+        const suffix = `/${leaf}`;
+        let match: string | undefined;
+        for (const key of keys) {
+          if (key !== leaf && !key.endsWith(suffix)) continue;
+          if (match !== undefined) return null;
+          match = key;
+        }
+        return match;
+      };
+      const exact = find(modelRef.slice(modelRef.lastIndexOf("/") + 1));
+      const fallbackLeaf =
+        exact === undefined && fallbackRef
+          ? fallbackRef.slice(fallbackRef.lastIndexOf("/") + 1)
+          : "";
+      const match = fallbackLeaf ? find(fallbackLeaf) : exact;
+      return typeof match === "string" ? ownModel(catalog, match) : null;
     },
   };
 }

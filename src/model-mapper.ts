@@ -47,6 +47,17 @@ const DEFAULT_CONTEXT_WINDOW = 32_768;
 const DEFAULT_MAX_TOKENS = 4_096;
 const MAX_LIMIT = 10_000_000;
 const MAX_COST = 1_000_000;
+const EXTENDED_SUFFIX = "[1m]";
+const OWNER_NAMES: Readonly<Record<string, string>> = {
+  codex: "OpenAI Codex",
+  commandcode: "Command Code",
+  claude: "Claude Code",
+  openai: "OpenAI",
+  github: "GitHub Copilot",
+  deepseek: "DeepSeek",
+  "grok-cli": "Grok Build",
+  "gemini-cli": "Gemini CLI",
+};
 
 type ThinkingConfig = NonNullable<ProviderModelConfig["thinking"]>;
 type Compat = NonNullable<ProviderModelConfig["compat"]>;
@@ -241,6 +252,41 @@ function thinkingFor(
   return { compat: base };
 }
 
+function displayName(
+  id: string,
+  name: string,
+  live: Record<string, unknown> | undefined,
+  catalog: NineRouterLlmCatalog,
+  extended: boolean,
+): string {
+  const slash = id.indexOf("/");
+  let label = "";
+  if (slash === -1 && ownValue(live, "owned_by") === "combo") {
+    label = "Combo";
+  } else if (slash > 0) {
+    const alias = id.slice(0, slash);
+    const owner = ownValue(catalog.routeOwners, alias);
+    label = alias;
+    if (typeof owner === "string") {
+      label = Object.hasOwn(OWNER_NAMES, owner)
+        ? OWNER_NAMES[owner]
+        : owner.replace(
+            /(^|-)([a-z])/g,
+            (_, separator, initial: string) =>
+              `${separator ? " " : ""}${initial.toUpperCase()}`,
+          );
+    }
+  }
+  const tag = label ? ` (${label})` : "";
+  const baseName =
+    tag && name.endsWith(tag) ? name.slice(0, -tag.length) : name;
+  const marker =
+    extended && !baseName.includes(EXTENDED_SUFFIX)
+      ? ` ${EXTENDED_SUFFIX}`
+      : "";
+  return `${baseName}${marker}${tag}`;
+}
+
 function safeModel(id: string): OmpModelConfig {
   return {
     id,
@@ -268,6 +314,7 @@ export function mapModel(
     const catalog = options.catalog ?? NINE_ROUTER_LLM_CATALOG;
     const enrichment = options.enrichment ?? EMPTY_ENRICHMENT;
     const id = entry.id;
+    const extended = id.endsWith(EXTENDED_SUFFIX);
     const live = recordOf(ownValue(entry, "live"));
     const capabilities =
       live === undefined ? undefined : recordOf(ownValue(live, "capabilities"));
@@ -305,8 +352,10 @@ export function mapModel(
             ownValue(live, "context_length"),
             ownValue(live, "max_completion_tokens"),
           )) ??
-      modelLimit(enrichment.providerModel) ??
-      modelLimit(enrichment.modelOnly) ?? {
+      (extended
+        ? undefined
+        : (modelLimit(enrichment.providerModel) ??
+          modelLimit(enrichment.modelOnly))) ?? {
         contextWindow: DEFAULT_CONTEXT_WINDOW,
         maxTokens: DEFAULT_MAX_TOKENS,
       };
@@ -319,7 +368,7 @@ export function mapModel(
 
     return {
       id,
-      name,
+      name: displayName(id, name, live, catalog, extended),
       api: "openai-completions",
       reasoning,
       ...(thinking === undefined ? {} : { thinking }),
@@ -344,7 +393,12 @@ async function lookupFor(
   if (route === null)
     return {
       providerModel: null,
-      modelOnly: await client.lookupUniqueLeaf(id),
+      modelOnly: await client.lookupUniqueLeaf(
+        id,
+        id.endsWith(EXTENDED_SUFFIX)
+          ? id.slice(0, -EXTENDED_SUFFIX.length)
+          : undefined,
+      ),
     };
   const provider = route.canonicalProvider ?? route.providerId;
   const model =

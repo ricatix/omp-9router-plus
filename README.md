@@ -84,17 +84,27 @@ timeout per attempt, a 5 MiB response limit, and at most 2,000 model records.
 Same-origin redirects are bounded; credentials are not forwarded to another
 origin.
 
-Only live IDs become models. Live capability values, including `false`, take
-precedence over the reviewed catalog. The pinned catalog supplies reasoning
-information when live metadata is missing; its current data has no tools,
-vision, or PDF capability fields. Tools and vision require explicit live
-`true`, otherwise they default to `false`. The tested OMP model input supports
-text and image, not native PDF input; PDF is not treated as an image.
+Only live IDs become models. Discovered models show the route owner in their
+picker name, for example `GPT 5.6 Sol (OpenAI Codex)`. Unknown route prefixes
+appear as written. Slashless IDs marked `owned_by: "combo"` show `(Combo)`.
+A terminal `[1m]` stays visible before the route label. Labels do not change
+model IDs or requests.
+
+Live capability values, including `false`, take precedence over the reviewed
+catalog. The pinned catalog supplies reasoning information when live metadata
+is missing; its current data has no tools, vision, or PDF capability fields.
+Tools and vision require explicit live `true`, otherwise they default to
+`false`. The tested OMP model input supports text and image, not native PDF
+input; PDF is not treated as an image.
 
 Optional models.dev metadata enriches limits and costs, not capabilities. Its
 24-hour cache is under `~/.cache/omp-9router-plus/` in `models.dev.api.json`
 and `models.dev.models.json`; it contains neither the 9Router roster nor server
-credentials. Metadata failures are nonfatal. Without a complete limit pair,
+credentials. Metadata failures are nonfatal. For `[1m]` routes, models.dev
+can supply costs but not limits. For routes outside the reviewed catalog, an
+extended ID can use a unique base-model cost only if no metadata matches its
+extended leaf. Limits come from a complete live capability pair, then a
+complete top-level live pair. Without a complete eligible pair,
 the fallback is a 32768-token context window and 4096-token maximum output.
 Missing cost fields default to zero, meaning unknown or unpriced, not
 necessarily free.

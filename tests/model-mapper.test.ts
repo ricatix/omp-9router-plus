@@ -139,6 +139,95 @@ const thinkingSnapshot = (
         efforts: [...model.thinking.efforts],
       };
 
+test.each([
+  ["cx/gpt-5.6-sol", undefined, "GPT 5.6 Sol (OpenAI Codex)"],
+  ["cmc/new-model", "Live", "Live (Command Code)"],
+  ["cx/new-model[1m]", "Live (OpenAI Codex)", "Live [1m] (OpenAI Codex)"],
+  ["cx/new-model[1m]", "Live [1m] (OpenAI Codex)", "Live [1m] (OpenAI Codex)"],
+  [
+    "Custom-Alias/model[1m]",
+    undefined,
+    "Custom-Alias/model[1m] (Custom-Alias)",
+  ],
+  ["custom/model[1M]", "Live", "Live (custom)"],
+  ["custom/model[1m]-preview", "Live", "Live (custom)"],
+  ["standalone", "Live", "Live"],
+])("labels %s without rewriting its ID", (id, name, displayName) => {
+  expect(mapModel(entry(id, { name }))).toMatchObject({
+    id,
+    name: displayName,
+  });
+});
+
+test("labels only slashless IDs with explicit combo ownership from discovery", () => {
+  const entries = acceptDiscoveryEntries([
+    { id: "daily[1m]", name: "Daily", owned_by: "combo" },
+    { id: "combo/model", name: "Routed", owned_by: "combo" },
+    { id: "/leading", name: "Leading", owned_by: "combo" },
+    { id: "ordinary", owned_by: "Combo" },
+    Object.assign(Object.create({ owned_by: "combo" }), { id: "inherited" }),
+    {
+      id: "accessor",
+      get owned_by() {
+        throw new Error("must not read ownership accessor");
+      },
+    },
+  ]);
+  expect(entries.map((entry) => mapModel(entry).name)).toEqual([
+    "Daily [1m] (Combo)",
+    "Routed (combo)",
+    "Leading",
+    "ordinary",
+    "inherited",
+    "accessor",
+  ]);
+});
+
+test.each([
+  [
+    "live-capabilities[1m]",
+    {
+      capabilities: { contextWindow: 1_000_000, maxOutput: 30 },
+      context_length: 500,
+      max_completion_tokens: 20,
+    },
+    1_000_000,
+    30,
+  ],
+  [
+    "live-top-level[1m]",
+    {
+      capabilities: { contextWindow: 500 },
+      context_length: 1_000_000,
+      max_completion_tokens: 20,
+    },
+    1_000_000,
+    20,
+  ],
+  [
+    "incomplete[1m]",
+    { capabilities: { contextWindow: 500 }, max_completion_tokens: 20 },
+    32_768,
+    4_096,
+  ],
+  ["nonextended[1M]", {}, 200_000, 30_000],
+  ["nonextended[1m]-preview", {}, 200_000, 30_000],
+] as const)(
+  "uses the right atomic limit pair for %s",
+  (id, live, contextWindow, maxTokens) => {
+    expect(
+      mapModel(entry(id, live), {
+        enrichment: enrichment(
+          modelsDev({
+            limit: { context: 200_000, output: 30_000 },
+            cost: { input: 2 },
+          }),
+        ),
+      }),
+    ).toMatchObject({ contextWindow, maxTokens, cost: { input: 2 } });
+  },
+);
+
 describe("model authority", () => {
   test("authority: live name and capabilities win over catalog and models.dev", () => {
     // Given a known route whose live metadata contradicts both lower sources.
@@ -175,7 +264,7 @@ describe("model authority", () => {
 
     // Then the live identity, capability and limit pair are preserved verbatim.
     expect(model.id).toBe("fx/known");
-    expect(model.name).toBe("Live Known");
+    expect(model.name).toBe("Live Known (Fixture)");
     expect(model.api).toBe("openai-completions");
     expect(model.reasoning).toBe(true);
     expect(model.supportsTools).toBe(true);
@@ -254,7 +343,7 @@ describe("model authority", () => {
     );
 
     // Then the reviewed name is used and false capabilities stay false.
-    expect(model.name).toBe("Catalog False");
+    expect(model.name).toBe("Catalog False (Fixture)");
     expect(model.reasoning).toBe(false);
     expect(model.supportsTools).toBe(false);
     expect(model.input).toEqual(["text"]);
@@ -576,7 +665,7 @@ describe("unknown and invalid metadata", () => {
     expect(models).toHaveLength(2);
     expect(models[0]).toMatchObject({
       id: "zz/broken",
-      name: "zz/broken",
+      name: "zz/broken (zz)",
       reasoning: false,
       supportsTools: false,
       input: ["text"],

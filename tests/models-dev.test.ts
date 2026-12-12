@@ -15,6 +15,8 @@ import {
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { acceptDiscoveryEntries } from "../src/discovery.js";
+import { mapModels } from "../src/model-mapper.js";
 import {
   createModelsDevClient,
   MODELS_DEV_CACHE_DIR,
@@ -506,6 +508,90 @@ describe("boundary", () => {
     expect(
       (await client.lookupUniqueLeaf("private/nested/GPT-5.7"))?.name,
     ).toBe("case");
+  });
+
+  test("uses exact extended leaves first and falls back only to a single nonempty base leaf", async () => {
+    const dir = await tempDir();
+    const client = clientFor(dir, async () =>
+      jsonResponse({
+        "a/exact[1m]": {
+          cost: { input: 1 },
+          limit: { context: 100, output: 10 },
+        },
+        "a/exact": { cost: { input: 2 } },
+        "a/fallback": { cost: { input: 3 } },
+        "a/ambiguous-exact[1m]": { cost: { input: 4 } },
+        "b/ambiguous-exact[1m]": { cost: { input: 5 } },
+        "a/ambiguous-exact": { cost: { input: 6 } },
+        "a/ambiguous-base": { cost: { input: 7 } },
+        "b/ambiguous-base": { cost: { input: 8 } },
+        "a/": { cost: { input: 9 } },
+      }),
+    );
+    const ids = [
+      "private/exact[1m]",
+      "private/nested/fallback[1m]",
+      "private/ambiguous-exact[1m]",
+      "private/ambiguous-base[1m]",
+      "private/fallback[1m][1m]",
+      "private/exact[1m][1m]",
+      "private/fallback[1M]",
+      "private/fallback[1m]-preview",
+      "private/[1m]",
+      "[1m]",
+    ];
+    const mapped = await mapModels(
+      acceptDiscoveryEntries(ids.map((id) => ({ id }))),
+      { lookup: client },
+    );
+    expect(mapped.map(({ cost }) => cost.input)).toEqual([
+      1, 3, 0, 0, 0, 1, 0, 0, 0, 0,
+    ]);
+    expect(
+      mapped.map(({ contextWindow, maxTokens }) => [contextWindow, maxTokens]),
+    ).toEqual(ids.map(() => [32_768, 4_096]));
+  });
+
+  test("keeps canonical cost and OMP catalog name for reviewed extended routes, not models.dev limits or capabilities", async () => {
+    const dir = await tempDir();
+    const client = clientFor(dir, async (url) =>
+      jsonResponse(
+        String(url) === API_URL
+          ? {
+              openai: {
+                models: {
+                  "gpt-5.6-sol": {
+                    name: "Metadata name",
+                    family: "Metadata family",
+                    tools: true,
+                    limit: { context: 100, output: 10 },
+                    cost: { input: 1 },
+                  },
+                },
+              },
+            }
+          : {
+              "elsewhere/gpt-5.6-sol[1m]": { cost: { input: 2 } },
+              "openai/gpt-5.6-sol": {
+                limit: { context: 200, output: 20 },
+                cost: { input: 3 },
+              },
+            },
+      ),
+    );
+    const id = "cx/gpt-5.6-sol[1m]";
+    const [model] = await mapModels(acceptDiscoveryEntries([{ id }]), {
+      lookup: client,
+    });
+    expect(model).toMatchObject({
+      id,
+      name: "GPT 5.6 Sol (extended context) [1m] (OpenAI Codex)",
+      supportsTools: false,
+      contextWindow: 32_768,
+      maxTokens: 4_096,
+      cost: { input: 1 },
+    });
+    expect(model).not.toHaveProperty("family");
   });
 
   test("rejects metadata response bodies above their catalog caps", async () => {
